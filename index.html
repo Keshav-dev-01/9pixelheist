@@ -1,0 +1,200 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#080d1b">
+    <title>PIXEL HEIST | Nine Fragments. One Vault.</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="app">
+        <header class="topbar">
+            <a class="brand" href="#" aria-label="Pixel Heist home">
+                <span class="brand-mark">9</span>
+                <span>PIXEL<span class="brand-accent">HEIST</span></span>
+            </a>
+            <div class="topbar-right">
+                <button class="icon-button" id="soundButton" aria-label="Toggle sound">♫</button>
+            </div>
+        </header>
+
+        <section class="game-shell">
+
+            <div class="game-heading">
+                <div>
+                    <div class="eyebrow">OPERATION NINEFOLD</div>
+                    <h1>THE DIGITAL HEIST</h1>
+                </div>
+                <div class="mission-tag">
+                    <span class="live-dot"></span>
+                    LIVE MISSION
+                </div>
+            </div>
+
+            <div class="game-layout">
+
+                <!-- RIGHT SIDE HUD -->
+                <section class="hud" id="hud">
+
+                    <div class="hud-heading">
+                        <span class="live-dot"></span>
+                        MISSION TELEMETRY
+                    </div>
+
+                    <div class="hud-stat">
+                        <span class="hud-label">TIME LEFT</span>
+                        <strong id="timer">60.0</strong>
+                    </div>
+
+                    <div class="hud-stat">
+                        <span class="hud-label">INTEGRITY</span>
+                        <strong id="lives">♥ ♥ ♥</strong>
+                    </div>
+
+                    <div class="hud-stat fragments-stat">
+                        <span class="hud-label">DATA FRAGMENTS</span>
+                        <strong>
+                            <span id="fragmentCount">0</span><span class="muted"> / 9</span>
+                        </strong>
+                        <div class="fragment-track">
+                            <div id="fragmentProgress"></div>
+                        </div>
+                    </div>
+
+                    <div class="hud-stat">
+                        <span class="hud-label">SCORE</span>
+                        <strong id="score">000000</strong>
+                    </div>
+
+                    <div class="hud-stat detection-stat">
+                        <span class="hud-label">DETECTION</span>
+                        <strong id="detectionText">CLEAR</strong>
+                        <div class="detection-track">
+                            <div id="detectionProgress"></div>
+                        </div>
+                    </div>
+
+                </section>
+
+                <!-- GAME MAP -->
+                <div class="game-frame">
+                    <canvas id="gameCanvas" width="960" height="600" aria-label="Pixel Heist game area"></canvas>
+
+                    <div class="screen-overlay" id="startScreen">
+                        <div class="overlay-content start-content">
+                            <div class="mini-label">MAKETHON // CYBER OPERATIONS</div>
+                            <div class="hero-nine">9</div>
+                            <h2>PIXEL <span>HEIST</span></h2>
+                            <p class="hero-subtitle">NINE FRAGMENTS. ONE VAULT. SIXTY SECONDS.</p>
+                            <p class="hero-description">Infiltrate the facility. Outsmart its security. Steal the core. Get out.</p>
+
+                            <div class="mission-preview">
+                                <div><b>01</b><span>COLLECT 9 FRAGMENTS</span></div>
+                                <div><b>02</b><span>HACK THE VAULT</span></div>
+                                <div><b>03</b><span>STEAL & ESCAPE</span></div>
+                            </div>
+
+                            <button class="primary-button" id="startButton">
+                                INITIALIZE HEIST <span>↗</span>
+                            </button>
+
+                            <div class="controls-hint">
+                                WASD / ARROWS MOVE <i>•</i> SHIFT DASH <i>•</i> E INTERACT <i>•</i> SPACE EMP
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="screen-overlay hidden" id="pauseScreen">
+                        <div class="overlay-content compact-content">
+                            <div class="mini-label">MISSION SUSPENDED</div>
+                            <h2>PAUSED<span class="blue-dot">.</span></h2>
+                            <p>Take a breath. The clock is waiting.</p>
+                            <button class="primary-button" id="resumeButton">RESUME MISSION</button>
+                            <button class="secondary-button" id="pauseRestartButton">RESTART HEIST</button>
+                        </div>
+                    </div>
+
+                    <div class="screen-overlay hidden" id="hackScreen">
+                        <div class="overlay-content hack-content">
+                            <div class="mini-label">SECURE TERMINAL // ROOT ACCESS</div>
+                            <h2>BREAK THE <span>CODE</span></h2>
+                            <p class="hack-instructions">Repeat the glowing sequence in the correct order.</p>
+
+                            <div class="hack-status" id="hackStatus">MEMORIZE THE SEQUENCE</div>
+
+                            <div class="hack-grid" id="hackGrid">
+                                <button class="hack-cell" data-cell="0" aria-label="Node 1"></button>
+                                <button class="hack-cell" data-cell="1" aria-label="Node 2"></button>
+                                <button class="hack-cell" data-cell="2" aria-label="Node 3"></button>
+                                <button class="hack-cell" data-cell="3" aria-label="Node 4"></button>
+                                <button class="hack-cell" data-cell="4" aria-label="Node 5"></button>
+                                <button class="hack-cell" data-cell="5" aria-label="Node 6"></button>
+                                <button class="hack-cell" data-cell="6" aria-label="Node 7"></button>
+                                <button class="hack-cell" data-cell="7" aria-label="Node 8"></button>
+                                <button class="hack-cell" data-cell="8" aria-label="Node 9"></button>
+                            </div>
+
+                            <div class="hack-footer">
+                                <span>ATTEMPTS: <b id="hackAttempts">3</b></span>
+                                <span>SEQUENCE: <b id="hackSequenceLength">4 NODES</b></span>
+                            </div>
+
+                            <button class="secondary-button" id="cancelHackButton">ABORT HACK</button>
+                        </div>
+                    </div>
+
+                    <div class="screen-overlay hidden" id="resultScreen">
+                        <div class="overlay-content result-content">
+                            <div class="result-icon" id="resultIcon">✦</div>
+                            <div class="mini-label" id="resultEyebrow">OPERATION COMPLETE</div>
+                            <h2 id="resultTitle">HEIST <span>COMPLETE</span></h2>
+                            <p id="resultMessage">The core is yours. Clean extraction.</p>
+
+                            <div class="result-stats">
+                                <div><span>FINAL SCORE</span><b id="finalScore">000000</b></div>
+                                <div><span>FRAGMENTS</span><b id="finalFragments">9 / 9</b></div>
+                                <div><span>TIME REMAINING</span><b id="finalTime">00:00</b></div>
+                            </div>
+
+                            <button class="primary-button" id="retryButton">
+                                PLAY AGAIN <span>↻</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="toast" id="toast"></div>
+
+                    <div class="interaction-prompt hidden" id="interactionPrompt">
+                        PRESS <b>E</b> TO INTERACT
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="game-footer">
+                <div class="footer-left">
+                    <span class="status-dot"></span>
+                    <span id="missionStatus">AWAITING DEPLOYMENT</span>
+                </div>
+
+                <div class="footer-controls">
+                    <span><kbd>WASD</kbd> MOVE</span>
+                    <span><kbd>SHIFT</kbd> DASH</span>
+                    <span><kbd>SPACE</kbd> EMP</span>
+                    <span><kbd>E</kbd> INTERACT</span>
+                    <span><kbd>ESC</kbd> PAUSE</span>
+                </div>
+            </div>
+
+        </section>
+
+        <footer class="page-footer">
+            <span>PIXEL HEIST <span class="footer-blue">//</span> OPERATION NINEFOLD</span>
+        </footer>
+    </main>
+
+    <script src="game.js"></script>
+</body>
+</html>
