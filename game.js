@@ -1,5 +1,4 @@
 "use strict";
-
 // ============================================================
 // PIXEL HEIST - OPERATION NINEFOLD
 // Original canvas-based pixel art stealth game
