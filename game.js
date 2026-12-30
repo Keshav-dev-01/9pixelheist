@@ -1,4 +1,3 @@
-
 "use strict";
 
 // ============================================================
@@ -51,7 +50,7 @@ let lastTime = 0;
 let elapsed = 0;
 let timeLeft = 60;
 let score = 0;
-let lives = 3;
+let lives = 6; // Health is stored in half-heart units (6 = 3 full hearts).
 let fragmentsCollected = 0;
 let detection = 0;
 let overloaded = false;
@@ -106,16 +105,16 @@ const walls = [
     { x: 700, y: 45, w: 18, h: 110 },
 
     // Middle structures
-    { x: 150, y: 210, w: 150, h: 18 },
+    { x: 150, y: 210, w: 150, h: 18, moving: { axis: "x", distance: 42, rate: 0.75, phase: 0.4 } },
     { x: 390, y: 190, w: 18, h: 115 },
-    { x: 560, y: 205, w: 155, h: 18 },
+    { x: 560, y: 205, w: 155, h: 18, moving: { axis: "y", distance: 34, rate: 0.85, phase: 2.1 } },
     { x: 825, y: 300, w: 90, h: 18 },
 
     // Lower structures
     { x: 330, y: 365, w: 18, h: 135 },
-    { x: 505, y: 395, w: 150, h: 18 },
+    { x: 505, y: 395, w: 150, h: 18, moving: { axis: "x", distance: 36, rate: 0.7, phase: 1.6 } },
     { x: 745, y: 395, w: 18, h: 105 },
-    { x: 170, y: 455, w: 100, h: 18 }
+    { x: 170, y: 455, w: 100, h: 18, moving: { axis: "y", distance: 28, rate: 0.9, phase: 3.2 } }
 ];
 
 const lasers = [
@@ -133,9 +132,9 @@ const doors = [
 ];
 
 const cameras = [
-    { x: 205, y: 65, angle: Math.PI / 2, range: 170, sweep: 0.7, base: Math.PI / 2, phase: 0 },
-    { x: 580, y: 65, angle: Math.PI / 2, range: 180, sweep: 0.8, base: Math.PI / 2, phase: 2 },
-    { x: 875, y: 170, angle: Math.PI, range: 155, sweep: 0.65, base: Math.PI, phase: 4 }
+    { x: 205, y: 65, angle: Math.PI / 2, range: 170, baseRange: 170, sweep: 0.7, base: Math.PI / 2, phase: 0 },
+    { x: 580, y: 65, angle: Math.PI / 2, range: 180, baseRange: 180, sweep: 0.8, base: Math.PI / 2, phase: 2 },
+    { x: 875, y: 170, angle: Math.PI, range: 155, baseRange: 155, sweep: 0.65, base: Math.PI, phase: 4 }
 ];
 
 const drones = [
@@ -155,6 +154,10 @@ const drones = [
         alert: false, radius: 11
     }
 ];
+
+// A fixed security turret guards the middle of the right-hand border.
+const borderTurret = { x: W - 48, y: H / 2, cooldown: 1.25, fireInterval: 2.25 };
+let enemyBullets = [];
 
 const terminal = { x: 825, y: 105, radius: 27 };
 const vault = { x: 825, y: 175, radius: 30 };
@@ -229,6 +232,11 @@ function distance(x1, y1, x2, y2) {
 
 function random(min, max) {
     return Math.random() * (max - min) + min;
+}
+
+function difficultyScale() {
+    // Threats ramp smoothly from the start to the end of the 60-second mission.
+    return 1 + clamp(elapsed / 60, 0, 1) * 0.65;
 }
 
 function rectsOverlap(a, b) {
@@ -341,11 +349,38 @@ function movePlayer(dx, dy) {
 // GAME INITIALIZATION
 // ============================================================
 
+function updateMovingWalls() {
+    const playerBounds = playerRect();
+    const ramp = difficultyScale();
+
+    walls.forEach(wall => {
+        if (!wall.moving) return;
+
+        if (wall.baseX === undefined) {
+            wall.baseX = wall.x;
+            wall.baseY = wall.y;
+        }
+
+        const motion = wall.moving;
+        const offset = Math.sin(elapsed * motion.rate * ramp + motion.phase) * motion.distance;
+        const nextX = motion.axis === "x" ? wall.baseX + offset : wall.baseX;
+        const nextY = motion.axis === "y" ? wall.baseY + offset : wall.baseY;
+        const candidate = { x: nextX, y: nextY, w: wall.w, h: wall.h };
+
+        // Never let a moving wall suddenly overlap the player. It waits until the
+        // player clears its path, while still remaining a solid obstacle.
+        if (!rectsOverlap(playerBounds, candidate)) {
+            wall.x = nextX;
+            wall.y = nextY;
+        }
+    });
+}
+
 function resetGame() {
     elapsed = 0;
     timeLeft = 60;
     score = 0;
-    lives = 3;
+    lives = 6;
     fragmentsCollected = 0;
     detection = 0;
     overloaded = false;
@@ -355,6 +390,18 @@ function resetGame() {
     flash = 0;
     particles = [];
     floatingTexts = [];
+    enemyBullets = [];
+    borderTurret.cooldown = 1.25;
+    borderTurret.fireInterval = 2.25;
+
+    walls.forEach(wall => {
+        if (wall.moving) {
+            wall.baseX = wall.baseX ?? wall.x;
+            wall.baseY = wall.baseY ?? wall.y;
+            wall.x = wall.baseX;
+            wall.y = wall.baseY;
+        }
+    });
 
     player.x = 75;
     player.y = 75;
@@ -391,6 +438,7 @@ function resetGame() {
 
     cameras.forEach(camera => {
         camera.angle = camera.base;
+        camera.range = camera.baseRange;
     });
 
     keys = {};
@@ -545,6 +593,14 @@ function useEMP() {
 // ============================================================
 
 function updateSecurity(dt) {
+    updateMovingWalls();
+
+    // Camera search radius expands during the final 25 seconds.
+    const latePhase = clamp((25 - timeLeft) / 25, 0, 1);
+    cameras.forEach(camera => {
+        camera.range = camera.baseRange * (timeLeft <= 25 ? 1 + latePhase * 0.55 : 1);
+    });
+
     lasers.forEach(laser => {
         const cycle = (elapsed + laser.phase) % 4.2;
         laser.active = cycle > 1.05 && cycle < 3.35;
@@ -563,6 +619,8 @@ function updateSecurity(dt) {
     });
 
     updateDrones(dt);
+    updateBorderTurret(dt);
+    updateEnemyBullets(dt);
     checkLaserDamage();
     checkCameraDetection(dt);
 }
@@ -575,7 +633,8 @@ function updateDrones(dt) {
         }
 
         const dist = distance(drone.x, drone.y, player.x, player.y);
-        const chaseRange = overloaded ? 270 : 165;
+        const ramp = difficultyScale();
+        const chaseRange = (overloaded ? 270 : 165) * ramp;
 
         if (dist < chaseRange || detection > 0.38) {
             drone.alert = true;
@@ -590,7 +649,7 @@ function updateDrones(dt) {
         if (drone.alert) {
             targetX = player.x;
             targetY = player.y;
-            speed = overloaded ? 108 : 88;
+            speed = (overloaded ? 108 : 88) * ramp;
         } else {
             drone.patrol += dt * 0.45;
             const angle = drone.patrol + index * 2.1;
@@ -624,6 +683,59 @@ function updateDrones(dt) {
             damagePlayer("SECURITY DRONE");
         }
     });
+}
+
+function updateBorderTurret(dt) {
+    const ramp = difficultyScale();
+    borderTurret.cooldown -= dt;
+    borderTurret.fireInterval = Math.max(0.9, 2.25 / ramp - (overloaded ? 0.2 : 0));
+
+    if (borderTurret.cooldown > 0) return;
+
+    const dx = player.x - borderTurret.x;
+    const dy = player.y - borderTurret.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const speed = 250 * ramp;
+
+    enemyBullets.push({
+        x: borderTurret.x - 12,
+        y: borderTurret.y,
+        vx: dx / length * speed,
+        vy: dy / length * speed,
+        size: 6,
+        life: 4.5
+    });
+
+    borderTurret.cooldown = borderTurret.fireInterval;
+    playTone(210, 0.045, "square", 0.018);
+}
+
+function updateEnemyBullets(dt) {
+    const playerBounds = playerRect();
+
+    enemyBullets.forEach(bullet => {
+        bullet.x += bullet.vx * dt;
+        bullet.y += bullet.vy * dt;
+        bullet.life -= dt;
+
+        const bulletRect = {
+            x: bullet.x - bullet.size / 2,
+            y: bullet.y - bullet.size / 2,
+            w: bullet.size,
+            h: bullet.size
+        };
+
+        if (!bullet.hit && player.invulnerable <= 0 && rectsOverlap(playerBounds, bulletRect)) {
+            bullet.hit = true;
+            damagePlayer("BORDER TURRET", 1); // One unit is half a heart.
+        }
+    });
+
+    enemyBullets = enemyBullets.filter(bullet =>
+        !bullet.hit && bullet.life > 0 &&
+        bullet.x > 25 && bullet.x < W - 25 &&
+        bullet.y > 25 && bullet.y < H - 25
+    );
 }
 
 function checkLaserDamage() {
@@ -681,16 +793,16 @@ function checkCameraDetection(dt) {
     }
 }
 
-function damagePlayer(reason) {
+function damagePlayer(reason, amount = 2) {
     if (player.invulnerable > 0 || state !== "playing") return;
 
-    lives--;
+    lives = Math.max(0, lives - amount);
     player.invulnerable = 1.35;
     shake = 8;
     flash = 0.22;
 
     addParticles(player.x, player.y, COLORS.red, 16, 130);
-    addFloatingText(player.x, player.y - 25, "-1 INTEGRITY", COLORS.red);
+    addFloatingText(player.x, player.y - 25, amount === 1 ? "-0.5 HEART" : "-1 HEART", COLORS.red);
 
     playDamageSound();
     showToast(reason + " // INTEGRITY LOST");
@@ -795,7 +907,7 @@ function completeExtraction() {
     if (!artifactTaken) return;
 
     const timeBonus = Math.floor(timeLeft * 100);
-    const cleanBonus = lives * 500;
+    const cleanBonus = lives * 250;
     const fragmentBonus = fragmentsCollected * 250;
 
     updateScore(timeBonus + cleanBonus + fragmentBonus);
@@ -885,8 +997,7 @@ function hackCellPressed(index) {
 
     if (index === expected) {
         hackInput.push(index);
-
-        if (hackInput.length === hackSequence.length) {
+                if (hackInput.length === hackSequence.length) {
             hackingSucceeded();
         }
     } else {
@@ -989,7 +1100,10 @@ function updateHUD() {
     ui.timer.textContent = Math.max(0, timeLeft).toFixed(1);
     ui.timer.classList.toggle("danger", timeLeft < 15);
 
-    ui.lives.textContent = Array.from({ length: 3 }, (_, i) => i < lives ? "♥" : "♡").join(" ");
+    ui.lives.textContent = Array.from({ length: 3 }, (_, i) => {
+        const remaining = lives - i * 2;
+        return remaining >= 2 ? "♥" : remaining === 1 ? "◐" : "♡";
+    }).join(" ");
 
     ui.fragmentCount.textContent = fragmentsCollected;
     ui.fragmentProgress.style.width = (fragmentsCollected / 9 * 100) + "%";
@@ -1111,10 +1225,10 @@ function drawFloor() {
 
 function drawWalls() {
     walls.forEach(wall => {
-        ctx.fillStyle = COLORS.wall;
+        ctx.fillStyle = wall.moving ? "#28445e" : COLORS.wall;
         ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
 
-        ctx.fillStyle = COLORS.wallEdge;
+        ctx.fillStyle = wall.moving ? COLORS.cyan : COLORS.wallEdge;
         ctx.fillRect(wall.x, wall.y, wall.w, 3);
         ctx.fillRect(wall.x, wall.y, 3, wall.h);
 
@@ -1248,6 +1362,41 @@ function drawDrones() {
 // ============================================================
 // GAME OBJECTS DRAWING
 // ============================================================
+
+function drawBorderTurret() {
+    const angle = Math.atan2(player.y - borderTurret.y, player.x - borderTurret.x);
+
+    ctx.save();
+    ctx.translate(borderTurret.x, borderTurret.y);
+    ctx.rotate(angle);
+    ctx.fillStyle = "#536b85";
+    ctx.fillRect(-13, -13, 26, 26);
+    ctx.fillStyle = "#9cb4ca";
+    ctx.fillRect(-9, -9, 18, 18);
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(-2, -4, 20, 8);
+    ctx.fillStyle = "#ffe5ea";
+    ctx.fillRect(12, -2, 5, 4);
+    ctx.restore();
+
+    ctx.fillStyle = "rgba(255,82,110,.12)";
+    ctx.fillRect(borderTurret.x - 22, borderTurret.y - 22, 44, 44);
+    ctx.strokeStyle = "rgba(255,82,110,.55)";
+    ctx.strokeRect(borderTurret.x - 22, borderTurret.y - 22, 44, 44);
+}
+
+function drawEnemyBullets() {
+    enemyBullets.forEach(bullet => {
+        ctx.save();
+        ctx.shadowColor = COLORS.red;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "#ff9aaa";
+        ctx.fillRect(bullet.x - bullet.size / 2, bullet.y - bullet.size / 2, bullet.size, bullet.size);
+        ctx.fillStyle = COLORS.red;
+        ctx.fillRect(bullet.x - 2, bullet.y - 2, 4, 4);
+        ctx.restore();
+    });
+}
 
 function drawFragments() {
     fragments.forEach((fragment, index) => {
@@ -1590,6 +1739,8 @@ function drawWorld() {
     drawArtifact();
     drawFragments();
     drawDrones();
+    drawBorderTurret();
+    drawEnemyBullets();
     drawPlayer();
     drawEffects();
 
