@@ -1,4 +1,3 @@
-
 "use strict";
 
 // ============================================================
@@ -57,8 +56,28 @@ const COLORS = {
     red: "#ff526e",
     green: "#52f5b2",
     purple: "#b78aff",
-    white: "#eaf5ff"
+    white: "#eaf5ff",
+    gold: "#ffd447",
+    goldDark: "#b87a00"
 };
+
+const CONTROLS_LIST = [
+    { keys: "WASD / Arrows", desc: "Move" },
+    { keys: "Shift", desc: "Dash" },
+    { keys: "Space", desc: "EMP pulse" },
+    { keys: "J", desc: "Parry turret shot (5s jam)" },
+    { keys: "E", desc: "Hack / Steal / Extract" },
+    { keys: "Esc", desc: "Pause / Cancel hack" },
+    { keys: "Ctrl + Q", desc: "Controls popup (pre-game only)" },
+    { keys: "Ctrl + I", desc: "How to play popup (pre-game only)" }
+];
+
+const HOW_TO_PLAY_TASKS = [
+    "You have three tasks:",
+    "1st: Collect 9 particles.",
+    "2nd: Go to the vault and press E, do the mission, press E to collect the trophy.",
+    "3rd: Go to the bottom-left extraction and press E to complete the heist."
+];
 
 const ui = {
     timer: $("timer"),
@@ -74,7 +93,12 @@ const ui = {
     resultScreen: $("resultScreen"),
     interactionPrompt: $("interactionPrompt"),
     toast: $("toast"),
-    missionStatus: $("missionStatus")
+    missionStatus: $("missionStatus"),
+    controlsSection: null,
+    controlsModal: null,
+    controlsCloseButton: null,
+    howToPlayModal: null,
+    howToPlayCloseButton: null
 };
 
 let state = "menu";
@@ -90,6 +114,7 @@ let vaultOpen = false;
 let artifactTaken = false;
 let soundEnabled = true;
 let toastTimeout = null;
+let alarmTimers = [];
 let shake = 0;
 let flash = 0;
 let frame = 0;
@@ -113,10 +138,13 @@ const player = {
     dashTime: 0,
     dashCooldown: 0,
     empCooldown: 0,
-    empCharges: 2,
+    empCharges: 3,
     invulnerable: 0,
     walkFrame: 0
 };
+
+let parryTime = 0;
+let parryCooldown = 0;
 
 const fragments = [
     { x: 175, y: 100, collected: false },
@@ -130,29 +158,40 @@ const fragments = [
     { x: 710, y: 490, collected: false }
 ];
 
+// Spaced to avoid overlapping neighboring walls, doors, or lasers.
 const walls = [
-    { x: 285, y: 45, w: 18, h: 125 },
-    { x: 475, y: 45, w: 18, h: 105 },
-    { x: 700, y: 45, w: 18, h: 110 },
+    { x: 285, y: 45, w: 18, h: 120 },
+    { x: 475, y: 45, w: 18, h: 100 },
+    { x: 700, y: 45, w: 18, h: 105 },
 
-    { x: 150, y: 210, w: 150, h: 18, moving: { axis: "x", distance: 42, rate: 0.75, phase: 0.4 } },
-    { x: 390, y: 190, w: 18, h: 115 },
-    { x: 560, y: 205, w: 155, h: 18, moving: { axis: "y", distance: 34, rate: 0.85, phase: 2.1 } },
-    { x: 825, y: 300, w: 90, h: 18 },
+    { x: 165, y: 210, w: 118, h: 18, moving: { axis: "x", distance: 20, rate: 0.75, phase: 0.4 } },
+    { x: 390, y: 195, w: 18, h: 105 },
+    { x: 565, y: 205, w: 140, h: 18, moving: { axis: "y", distance: 18, rate: 0.85, phase: 2.1 } },
+    { x: 825, y: 300, w: 85, h: 18 },
 
-    { x: 330, y: 365, w: 18, h: 135 },
-    { x: 505, y: 395, w: 150, h: 18, moving: { axis: "x", distance: 36, rate: 0.7, phase: 1.6 } },
-    { x: 745, y: 395, w: 18, h: 105 },
-    { x: 170, y: 455, w: 100, h: 18, moving: { axis: "y", distance: 28, rate: 0.9, phase: 3.2 } }
+    { x: 330, y: 365, w: 18, h: 125 },
+    { x: 530, y: 395, w: 118, h: 18, moving: { axis: "x", distance: 18, rate: 0.7, phase: 1.6 } },
+    { x: 760, y: 395, w: 18, h: 100 },
+    { x: 170, y: 455, w: 96, h: 18, moving: { axis: "y", distance: 18, rate: 0.9, phase: 3.2 } }
 ];
 
 const lasers = [
-    { x: 315, y: 230, w: 65, h: 5, phase: 0.2, active: true, empUntil: 0 },
-    { x: 430, y: 160, w: 115, h: 5, phase: 1.7, active: true, empUntil: 0 },
-    { x: 735, y: 260, w: 90, h: 5, phase: 2.6, active: true, empUntil: 0 },
-    { x: 365, y: 490, w: 125, h: 5, phase: 3.4, active: true, empUntil: 0 },
-    { x: 550, y: 345, w: 5, h: 55, phase: 4.3, active: true, empUntil: 0 }
+    { x: 318, y: 232, w: 58, h: 5, phase: 0.2, active: true, empUntil: 0 },
+    { x: 432, y: 162, w: 110, h: 5, phase: 1.7, active: true, empUntil: 0 },
+    { x: 735, y: 262, w: 82, h: 5, phase: 2.6, active: true, empUntil: 0 },
+    { x: 365, y: 488, w: 112, h: 5, phase: 3.4, active: true, empUntil: 0 },
+    { x: 552, y: 338, w: 5, h: 48, phase: 4.3, active: true, empUntil: 0 }
 ];
+
+// Symmetric, synced bottom fake-fragment enclosure (shifted right from contributor's spot).
+const FAKE_PHASE = 1.5;
+const fakeFragment = { x: 545, y: 534, triggered: false };
+const fakeLasers = [
+    { x: 505, y: 498, w: 80, h: 5, phase: FAKE_PHASE, active: true, empUntil: 0 },
+    { x: 505, y: 498, w: 5, h: 72, phase: FAKE_PHASE, active: true, empUntil: 0 },
+    { x: 580, y: 498, w: 5, h: 72, phase: FAKE_PHASE, active: true, empUntil: 0 }
+];
+let alarmTime = 0;
 
 const doors = [
     { x: 485, y: 245, w: 12, h: 80, phase: 0.5, open: false },
@@ -170,17 +209,17 @@ const drones = [
     {
         x: 450, y: 100, homeX: 450, homeY: 100,
         angle: 0, patrol: 0, speed: 62, stun: 0,
-        alert: false, radius: 11
+        alert: false, alarmTarget: false, radius: 11
     },
     {
         x: 800, y: 350, homeX: 800, homeY: 350,
         angle: 1, patrol: 0, speed: 58, stun: 0,
-        alert: false, radius: 11
+        alert: false, alarmTarget: false, radius: 11
     },
     {
         x: 230, y: 330, homeX: 230, homeY: 330,
         angle: 2, patrol: 0, speed: 55, stun: 0,
-        alert: false, radius: 11
+        alert: false, alarmTarget: false, radius: 11
     }
 ];
 
@@ -188,7 +227,8 @@ const borderTurret = {
     x: W - 48,
     y: H / 2,
     cooldown: 1.25,
-    fireInterval: 2.25
+    fireInterval: 2.25,
+    stun: 0
 };
 
 let enemyBullets = [];
@@ -204,6 +244,237 @@ let hackAttempts = 3;
 let hackLocked = false;
 let hackTimers = [];
 let pendingHackRetry = null;
+
+// ============================================================
+// CONTROLS & HOW TO PLAY UI (CTRL + Q / CTRL + I)
+// ============================================================
+
+function removeLegacyControlsBlocks() {
+    const selectors = [
+        ".controls-bar",
+        ".controls-hint",
+        ".keybinds",
+        ".footer-controls",
+        "[data-controls-bar]"
+    ];
+
+    document.querySelectorAll(selectors.join(",")).forEach(el => {
+        if (el.id !== "controlsSection" && !el.closest("#controlsModal") && !el.closest("#howToPlayModal")) {
+            el.remove();
+        }
+    });
+
+    const startHints = ui.startScreen?.querySelectorAll("p, div, span") || [];
+    startHints.forEach(el => {
+        const txt = (el.textContent || "").toUpperCase();
+        if (txt.includes("WASD") && txt.includes("DASH") && txt.includes("EMP") && el.children.length === 0) {
+            el.remove();
+        }
+    });
+
+    document.querySelectorAll("footer, .footer, .bottom-bar, .status-bar").forEach(bar => {
+        bar.querySelectorAll("div, span, ul").forEach(el => {
+            if (el === ui.missionStatus || el.contains(ui.missionStatus)) return;
+            const txt = (el.textContent || "").toUpperCase();
+            if (txt.includes("WASD") && txt.includes("SHIFT") && txt.includes("SPACE") && txt.includes("ESC")) {
+                el.remove();
+            }
+        });
+    });
+}
+
+function getHudCardElement() {
+    const anchor = ui.detectionText || ui.detectionProgress;
+    if (!anchor) return null;
+
+    return anchor.closest("section, article, .hud-card, .card, .panel, .stat-card, .hud-box")
+        || ui.detectionProgress;
+}
+
+function positionControlsSection() {
+    const section = ui.controlsSection;
+    if (!section) return;
+
+    const canvasRect = canvas.getBoundingClientRect();
+    const hudCard = getHudCardElement();
+    const hudRect = hudCard?.getBoundingClientRect();
+    const sectionWidth = 280;
+
+    // Match the outer gap that the HUD cards above have from the map.
+    const hudGap = hudRect
+        ? Math.max(8, hudRect.left - canvasRect.right)
+        : 16;
+
+    const preferredLeft = canvasRect.right + hudGap;
+    const left = Math.max(12, Math.min(window.innerWidth - sectionWidth - 16, preferredLeft));
+
+    const preferredTop = hudRect
+        ? hudRect.bottom + 24
+        : canvasRect.top + 24;
+    const maxTop = Math.max(12, canvasRect.bottom - section.offsetHeight - 8);
+    const top = Math.min(preferredTop, maxTop);
+
+    section.style.position = "fixed";
+    section.style.left = `${Math.round(left)}px`;
+    section.style.top = `${Math.round(top)}px`;
+    section.style.marginTop = "0";
+    section.style.zIndex = "50";
+}
+
+function buildPopupModal(id, closeButtonId, title, bodyHtml) {
+    let modal = $(id);
+    if (!modal) {
+        modal = document.createElement("div");
+        modal.id = id;
+        modal.className = "hidden";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", title);
+        modal.style.cssText = `
+            position:fixed;inset:0;z-index:9999;display:none;
+            align-items:center;justify-content:center;
+            background:rgba(3,10,19,0.78);backdrop-filter:blur(2px);
+        `;
+
+        modal.innerHTML = `
+            <div style="
+                position:relative;min-width:300px;max-width:460px;width:90%;
+                padding:18px 20px;background:#0b1727;color:#eaf5ff;
+                border:1px solid #31516d;border-radius:8px;
+                box-shadow:0 16px 40px rgba(0,0,0,0.65);font-family:monospace;
+            ">
+                <button id="${closeButtonId}" type="button" aria-label="Close ${title}" style="
+                    position:absolute;top:10px;right:12px;background:transparent;
+                    border:none;color:#eaf5ff;font-size:20px;line-height:1;cursor:pointer;
+                ">&times;</button>
+                <div style="font-size:13px;font-weight:700;letter-spacing:.08em;color:${COLORS.cyan};margin-bottom:12px;">
+                    ${title}
+                </div>
+                ${bodyHtml}
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+    }
+    return modal;
+}
+
+function setupControlsUI() {
+    removeLegacyControlsBlocks();
+
+    let section = $("controlsSection") || document.querySelector("[data-controls-panel]");
+
+    if (!section) {
+        section = document.createElement("section");
+        section.id = "controlsSection";
+        section.className = "controls-panel";
+    }
+
+    section.innerHTML = `
+        <div style="display:grid;gap:8px;font:12px/1.4 monospace;color:#d6e8f8;">
+            <div>Press <span style="color:${COLORS.cyan};font-weight:700;">Ctrl + Q</span> to view controls</div>
+            <div>Press <span style="color:${COLORS.green};font-weight:700;">Ctrl + I</span> to view how to play</div>
+        </div>
+    `;
+
+    section.style.width = "280px";
+    section.style.minWidth = "260px";
+    section.style.maxWidth = "320px";
+    section.style.padding = "12px 14px";
+    section.style.background = "rgba(8, 20, 35, 0.94)";
+    section.style.border = "1px solid rgba(93, 234, 255, 0.3)";
+    section.style.borderRadius = "8px";
+    section.style.boxShadow = "0 10px 24px rgba(0, 0, 0, 0.4)";
+
+    document.body.appendChild(section);
+    ui.controlsSection = section;
+    positionControlsSection();
+
+    if (!window.__controlsResizeBound) {
+        window.__controlsResizeBound = true;
+        window.addEventListener("resize", positionControlsSection);
+        window.addEventListener("scroll", positionControlsSection, { passive: true });
+    }
+
+    const controlsBody = `
+        <div style="display:grid;gap:8px;font-size:12px;">
+            ${CONTROLS_LIST.map(item => `
+                <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid rgba(93,234,255,0.12);">
+                    <span style="color:${COLORS.green};font-weight:700;">${item.keys}</span>
+                    <span>${item.desc}</span>
+                </div>
+            `).join("")}
+        </div>
+    `;
+
+    const howToPlayBody = `
+        <div style="display:grid;gap:10px;font-size:12px;line-height:1.5;">
+            ${HOW_TO_PLAY_TASKS.map((line, index) => `
+                <div style="color:${index === 0 ? COLORS.green : "#eaf5ff"};font-weight:${index === 0 ? "700" : "400"};">
+                    ${line}
+                </div>
+            `).join("")}
+        </div>
+    `;
+
+    ui.controlsModal = buildPopupModal("controlsModal", "controlsCloseButton", "CONTROLS", controlsBody);
+    ui.controlsCloseButton = $("controlsCloseButton");
+    ui.controlsCloseButton.addEventListener("click", closeControlsModal);
+    ui.controlsModal.addEventListener("click", event => {
+        if (event.target === ui.controlsModal) {
+            closeControlsModal();
+        }
+    });
+
+    ui.howToPlayModal = buildPopupModal("howToPlayModal", "howToPlayCloseButton", "HOW TO PLAY", howToPlayBody);
+    ui.howToPlayCloseButton = $("howToPlayCloseButton");
+    ui.howToPlayCloseButton.addEventListener("click", closeHowToPlayModal);
+    ui.howToPlayModal.addEventListener("click", event => {
+        if (event.target === ui.howToPlayModal) {
+            closeHowToPlayModal();
+        }
+    });
+}
+
+function isControlsModalOpen() {
+    return Boolean(ui.controlsModal && !ui.controlsModal.classList.contains("hidden"));
+}
+
+function openControlsModal() {
+    // Does not activate once a run is actively playing.
+    if (state === "playing" || !ui.controlsModal) return;
+
+    closeHowToPlayModal();
+    ui.controlsModal.classList.remove("hidden");
+    ui.controlsModal.style.display = "flex";
+}
+
+function closeControlsModal() {
+    if (!ui.controlsModal) return;
+
+    ui.controlsModal.classList.add("hidden");
+    ui.controlsModal.style.display = "none";
+}
+
+function isHowToPlayModalOpen() {
+    return Boolean(ui.howToPlayModal && !ui.howToPlayModal.classList.contains("hidden"));
+}
+
+function openHowToPlayModal() {
+    // Does not activate once a run is actively playing.
+    if (state === "playing" || !ui.howToPlayModal) return;
+
+    closeControlsModal();
+    ui.howToPlayModal.classList.remove("hidden");
+    ui.howToPlayModal.style.display = "flex";
+}
+
+function closeHowToPlayModal() {
+    if (!ui.howToPlayModal) return;
+
+    ui.howToPlayModal.classList.add("hidden");
+    ui.howToPlayModal.style.display = "none";
+}
 
 // ============================================================
 // AUDIO
@@ -287,12 +558,6 @@ function rectsOverlap(a, b) {
         a.y < b.y + b.h &&
         a.y + a.h > b.y
     );
-}
-
-function circleRect(cx, cy, radius, rect) {
-    const nearestX = clamp(cx, rect.x, rect.x + rect.w);
-    const nearestY = clamp(cy, rect.y, rect.y + rect.h);
-    return distance(cx, cy, nearestX, nearestY) < radius;
 }
 
 function playerRect() {
@@ -424,10 +689,16 @@ function updateMovingWalls() {
     });
 }
 
+function clearAlarmTimers() {
+    alarmTimers.forEach(timer => clearTimeout(timer));
+    alarmTimers = [];
+}
+
 function clearAllTransientTimers() {
     clearTimeout(toastTimeout);
     toastTimeout = null;
 
+    clearAlarmTimers();
     clearHackTimers();
 
     if (pendingHackRetry !== null) {
@@ -438,6 +709,8 @@ function clearAllTransientTimers() {
 
 function resetGame() {
     clearAllTransientTimers();
+    closeControlsModal();
+    closeHowToPlayModal();
 
     elapsed = 0;
     timeLeft = 60;
@@ -445,10 +718,12 @@ function resetGame() {
     lives = 6;
     fragmentsCollected = 0;
     detection = 0;
+    alarmTime = 0;
 
     overloaded = false;
     vaultOpen = false;
     artifactTaken = false;
+    fakeFragment.triggered = false;
 
     shake = 0;
     flash = 0;
@@ -459,8 +734,12 @@ function resetGame() {
     enemyBullets = [];
     keys = {};
 
+    parryTime = 0;
+    parryCooldown = 0;
+
     borderTurret.cooldown = 1.25;
     borderTurret.fireInterval = 2.25;
+    borderTurret.stun = 0;
 
     walls.forEach(wall => {
         if (wall.moving) {
@@ -480,7 +759,7 @@ function resetGame() {
     player.dashTime = 0;
     player.dashCooldown = 0;
     player.empCooldown = 0;
-    player.empCharges = 2;
+    player.empCharges = 3;
     player.invulnerable = 0;
     player.walkFrame = 0;
 
@@ -489,6 +768,11 @@ function resetGame() {
     });
 
     lasers.forEach(laser => {
+        laser.active = true;
+        laser.empUntil = 0;
+    });
+
+    fakeLasers.forEach(laser => {
         laser.active = true;
         laser.empUntil = 0;
     });
@@ -503,6 +787,7 @@ function resetGame() {
         drone.angle = 0;
         drone.stun = 0;
         drone.alert = false;
+        drone.alarmTarget = false;
         drone.patrol = i * 1.8;
     });
 
@@ -530,6 +815,8 @@ function resetGame() {
 
 function startGame() {
     resetGame();
+    closeControlsModal();
+    closeHowToPlayModal();
 
     state = "playing";
     lastTime = performance.now();
@@ -546,6 +833,8 @@ function pauseGame() {
         ui.pauseScreen.classList.remove("hidden");
         ui.missionStatus.textContent = "MISSION PAUSED";
     } else if (state === "paused") {
+        closeControlsModal();
+        closeHowToPlayModal();
         state = "playing";
         keys = {};
 
@@ -557,7 +846,7 @@ function pauseGame() {
 }
 
 // ============================================================
-// PLAYER MOVEMENT
+// PLAYER MOVEMENT & PARRY
 // ============================================================
 
 function updatePlayer(dt) {
@@ -591,11 +880,24 @@ function updatePlayer(dt) {
     player.invulnerable = Math.max(0, player.invulnerable - dt);
     player.dashTime = Math.max(0, player.dashTime - dt);
 
+    parryTime = Math.max(0, parryTime - dt);
+    parryCooldown = Math.max(0, parryCooldown - dt);
+
     const speed = player.dashTime > 0 ? 390 : player.speed;
 
     if (player.moving) {
         movePlayer(mx * speed * dt, my * speed * dt);
     }
+}
+
+function parry() {
+    if (state !== "playing" || parryCooldown > 0) return;
+
+    parryTime = 0.22;
+    parryCooldown = 0.55;
+
+    addParticles(player.x, player.y, COLORS.green, 6, 70);
+    playTone(540, 0.06, "triangle", 0.03);
 }
 
 function dash() {
@@ -648,13 +950,14 @@ function useEMP() {
         if (distance(player.x, player.y, drone.x, drone.y) < 165) {
             drone.stun = 4.5;
             drone.alert = false;
+            drone.alarmTarget = false;
 
             addParticles(drone.x, drone.y, COLORS.purple, 15, 140);
             addFloatingText(drone.x, drone.y - 18, "DISABLED", COLORS.purple);
         }
     });
 
-    lasers.forEach(laser => {
+    [...lasers, ...fakeLasers].forEach(laser => {
         const lx = laser.x + laser.w / 2;
         const ly = laser.y + laser.h / 2;
 
@@ -682,8 +985,66 @@ function useEMP() {
 // SECURITY SYSTEMS
 // ============================================================
 
+function pullNearestGuardToPlayer() {
+    let nearest = null;
+    let bestDist = Infinity;
+
+    drones.forEach(drone => {
+        if (drone.stun > 0) return;
+
+        const d = distance(drone.x, drone.y, player.x, player.y);
+        if (d < bestDist) {
+            bestDist = d;
+            nearest = drone;
+        }
+    });
+
+    if (nearest) {
+        nearest.alarmTarget = true;
+        nearest.alert = true;
+        addParticles(nearest.x, nearest.y, COLORS.red, 14, 120);
+        addFloatingText(nearest.x, nearest.y - 20, "DISPATCHED!", COLORS.red);
+    }
+}
+
+function updateFakeFragment(dt) {
+    alarmTime = Math.max(0, alarmTime - dt);
+
+    if (alarmTime <= 0) {
+        drones.forEach(drone => {
+            drone.alarmTarget = false;
+        });
+    }
+
+    if (!fakeFragment.triggered && near(fakeFragment.x, fakeFragment.y, 22)) {
+        fakeFragment.triggered = true;
+        alarmTime = 6;
+
+        pullNearestGuardToPlayer();
+
+        shake = 8;
+        flash = 0.22;
+
+        addParticles(fakeFragment.x, fakeFragment.y, COLORS.gold, 22, 140);
+        addFloatingText(fakeFragment.x, fakeFragment.y - 20, "DECOY ALARM!", COLORS.gold);
+
+        clearAlarmTimers();
+        for (let i = 0; i < 6; i++) {
+            const timer = setTimeout(() => {
+                if (state !== "playing") return;
+                playTone(i % 2 ? 620 : 880, 0.16, "square", 0.045);
+            }, i * 190);
+            alarmTimers.push(timer);
+        }
+
+        // Alarm pulls nearest guard drone only; borderTurret stays unaggressive.
+        showToast("FAKE FRAGMENT // NEAREST GUARD DISPATCHED", 2500);
+    }
+}
+
 function updateSecurity(dt) {
     updateMovingWalls();
+    updateFakeFragment(dt);
 
     const latePhase = clamp((25 - timeLeft) / 25, 0, 1);
 
@@ -692,7 +1053,7 @@ function updateSecurity(dt) {
             (timeLeft <= 25 ? 1 + latePhase * 0.55 : 1);
     });
 
-    lasers.forEach(laser => {
+    [...lasers, ...fakeLasers].forEach(laser => {
         const cycle = (elapsed + laser.phase) % 4.2;
         laser.active = cycle > 1.05 && cycle < 3.35;
     });
@@ -735,6 +1096,7 @@ function updateDrones(dt) {
 
             if (drone.stun === 0) {
                 drone.alert = false;
+                drone.alarmTarget = false;
             }
 
             return;
@@ -744,7 +1106,7 @@ function updateDrones(dt) {
         const ramp = difficultyScale();
         const chaseRange = (overloaded ? 270 : 165) * ramp;
 
-        if (dist < chaseRange || detection > 0.38) {
+        if (drone.alarmTarget || dist < chaseRange || detection > 0.38) {
             drone.alert = true;
         } else if (dist > chaseRange + 80 && detection < 0.2) {
             drone.alert = false;
@@ -754,7 +1116,11 @@ function updateDrones(dt) {
         let targetY;
         let speed = drone.speed;
 
-        if (drone.alert) {
+        if (drone.alarmTarget) {
+            targetX = player.x;
+            targetY = player.y;
+            speed = 115 * ramp;
+        } else if (drone.alert) {
             targetX = player.x;
             targetY = player.y;
             speed = (overloaded ? 108 : 88) * ramp;
@@ -788,17 +1154,43 @@ function updateDrones(dt) {
         if (!blocked) {
             drone.x = nextX;
             drone.y = nextY;
+        } else if (drone.alarmTarget) {
+            const slideX = {
+                x: nextX - drone.radius,
+                y: drone.y - drone.radius,
+                w: drone.radius * 2,
+                h: drone.radius * 2
+            };
+            const slideY = {
+                x: drone.x - drone.radius,
+                y: nextY - drone.radius,
+                w: drone.radius * 2,
+                h: drone.radius * 2
+            };
+
+            if (!allObstacles().some(o => rectsOverlap(slideX, o))) {
+                drone.x = nextX;
+            } else if (!allObstacles().some(o => rectsOverlap(slideY, o))) {
+                drone.y = nextY;
+            } else {
+                drone.patrol += 1.4;
+            }
         } else {
             drone.patrol += 1.4;
         }
 
         if (dist < 22 && player.invulnerable <= 0) {
-            damagePlayer("SECURITY DRONE");
+            damagePlayer("SECURITY DRONE", 1);
         }
     });
 }
 
 function updateBorderTurret(dt) {
+    if (borderTurret.stun > 0) {
+        borderTurret.stun = Math.max(0, borderTurret.stun - dt);
+        return;
+    }
+
     const ramp = difficultyScale();
 
     borderTurret.cooldown -= dt;
@@ -822,7 +1214,8 @@ function updateBorderTurret(dt) {
         vy: dy / length * speed,
         size: 6,
         life: 4.5,
-        hit: false
+        hit: false,
+        reflected: false
     });
 
     borderTurret.cooldown = borderTurret.fireInterval;
@@ -838,6 +1231,42 @@ function updateEnemyBullets(dt) {
         bullet.y += bullet.vy * dt;
         bullet.life -= dt;
 
+        if (bullet.hit || bullet.life <= 0) return;
+
+        if (bullet.reflected) {
+            if (distance(bullet.x, bullet.y, borderTurret.x, borderTurret.y) < 24) {
+                bullet.hit = true;
+                borderTurret.stun = 5;
+                borderTurret.cooldown = Math.max(borderTurret.cooldown, 5);
+
+                updateScore(300);
+                addParticles(borderTurret.x, borderTurret.y, COLORS.green, 22, 140);
+                addFloatingText(borderTurret.x, borderTurret.y - 26, "JAMMED 5S", COLORS.green);
+                showToast("TURRET DISABLED FOR 5 SECONDS");
+                playHackSuccess();
+            }
+            return;
+        }
+
+        const toPlayer = distance(bullet.x, bullet.y, player.x, player.y);
+
+        if (parryTime > 0 && toPlayer < 42) {
+            const dx = borderTurret.x - bullet.x;
+            const dy = borderTurret.y - bullet.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const reflectSpeed = 430;
+
+            bullet.vx = (dx / len) * reflectSpeed;
+            bullet.vy = (dy / len) * reflectSpeed;
+            bullet.reflected = true;
+            bullet.life = 4.0;
+
+            addParticles(player.x, player.y, COLORS.green, 12, 120);
+            addFloatingText(player.x, player.y - 28, "PARRY!", COLORS.green);
+            playTone(920, 0.12, "square", 0.05);
+            return;
+        }
+
         const bulletRect = {
             x: bullet.x - bullet.size / 2,
             y: bullet.y - bullet.size / 2,
@@ -846,12 +1275,11 @@ function updateEnemyBullets(dt) {
         };
 
         if (
-            !bullet.hit &&
             player.invulnerable <= 0 &&
             rectsOverlap(playerBounds, bulletRect)
         ) {
             bullet.hit = true;
-            damagePlayer("BORDER TURRET", 1);
+            damagePlayer("BORDER TURRET", 2);
         }
     });
 
@@ -870,12 +1298,12 @@ function checkLaserDamage() {
 
     const rect = playerRect();
 
-    for (const laser of lasers) {
+    for (const laser of [...lasers, ...fakeLasers]) {
         if (!laser.active) continue;
         if (laser.empUntil > elapsed) continue;
 
         if (rectsOverlap(rect, laser)) {
-            damagePlayer("LASER GRID");
+            damagePlayer("LASER GRID", 1);
             break;
         }
     }
@@ -918,12 +1346,12 @@ function checkCameraDetection(dt) {
     detection = clamp(detection, 0, 1);
 
     if (detection >= 1 && player.invulnerable <= 0) {
-        damagePlayer("SECURITY DETECTED");
+        damagePlayer("SECURITY DETECTED", 1);
         detection = 0.45;
     }
 }
 
-function damagePlayer(reason, amount = 2) {
+function damagePlayer(reason, amount = 1) {
     if (player.invulnerable > 0 || state !== "playing") return;
 
     lives = Math.max(0, lives - amount);
@@ -938,7 +1366,7 @@ function damagePlayer(reason, amount = 2) {
     addFloatingText(
         player.x,
         player.y - 25,
-        amount === 1 ? "-0.5 HEART" : "-1 HEART",
+        amount === 2 ? "-1 HEART" : "-0.5 HEART",
         COLORS.red
     );
 
@@ -1393,7 +1821,7 @@ function endGame(won, message) {
 
     keys = {};
 
-    clearHackTimers();
+    clearAllTransientTimers();
 
     ui.pauseScreen.classList.add("hidden");
     ui.hackScreen.classList.add("hidden");
@@ -1581,7 +2009,7 @@ function drawDoors() {
 }
 
 function drawLasers() {
-    lasers.forEach(laser => {
+    [...lasers, ...fakeLasers].forEach(laser => {
         const disabled = laser.empUntil > elapsed;
 
         if (!laser.active || disabled) {
@@ -1611,6 +2039,42 @@ function drawLasers() {
 
         ctx.restore();
     });
+}
+
+function drawFakeFragment() {
+    if (fakeFragment.triggered) return;
+
+    const pulse = Math.sin(elapsed * 5) * 2;
+    const gleam = Math.sin(elapsed * 11) > 0.55;
+
+    ctx.save();
+
+    ctx.translate(fakeFragment.x, fakeFragment.y + pulse);
+
+    ctx.shadowColor = COLORS.gold;
+    ctx.shadowBlur = gleam ? 22 : 13;
+
+    ctx.fillStyle = COLORS.goldDark;
+    ctx.fillRect(-8, -8, 16, 16);
+
+    ctx.fillStyle = COLORS.gold;
+    ctx.fillRect(-5, -5, 10, 10);
+
+    ctx.fillStyle = gleam ? "#ffffff" : "#fff4b8";
+    ctx.fillRect(-2, -2, 4, 4);
+
+    if (gleam) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(-10, -1, 3, 2);
+        ctx.fillRect(7, -1, 3, 2);
+        ctx.fillRect(-1, -10, 2, 3);
+        ctx.fillRect(-1, 7, 2, 3);
+    }
+
+    ctx.restore();
+
+    ctx.fillStyle = "rgba(255, 212, 71, 0.55)";
+    ctx.fillRect(fakeFragment.x - 1, fakeFragment.y + 13, 2, 3);
 }
 
 function drawCameras() {
@@ -1656,7 +2120,9 @@ function drawDrones() {
         const disabled = drone.stun > 0;
 
         if (drone.alert && !disabled) {
-            ctx.fillStyle = "rgba(255,82,110,.15)";
+            ctx.fillStyle = drone.alarmTarget
+                ? "rgba(255,212,71,.18)"
+                : "rgba(255,82,110,.15)";
 
             ctx.beginPath();
             ctx.arc(0, 0, 22, 0, Math.PI * 2);
@@ -1692,6 +2158,7 @@ function drawDrones() {
 // ============================================================
 
 function drawBorderTurret() {
+    const stunned = borderTurret.stun > 0;
     const angle = Math.atan2(
         player.y - borderTurret.y,
         player.x - borderTurret.x
@@ -1702,24 +2169,24 @@ function drawBorderTurret() {
     ctx.translate(borderTurret.x, borderTurret.y);
     ctx.rotate(angle);
 
-    ctx.fillStyle = "#536b85";
+    ctx.fillStyle = stunned ? COLORS.purple : "#536b85";
     ctx.fillRect(-13, -13, 26, 26);
 
-    ctx.fillStyle = "#9cb4ca";
+    ctx.fillStyle = stunned ? "#d5b7ff" : "#9cb4ca";
     ctx.fillRect(-9, -9, 18, 18);
 
-    ctx.fillStyle = COLORS.red;
+    ctx.fillStyle = stunned ? COLORS.cyan : COLORS.red;
     ctx.fillRect(-2, -4, 20, 8);
 
-    ctx.fillStyle = "#ffe5ea";
+    ctx.fillStyle = stunned ? "#eaffff" : "#ffe5ea";
     ctx.fillRect(12, -2, 5, 4);
 
     ctx.restore();
 
-    ctx.fillStyle = "rgba(255,82,110,.12)";
+    ctx.fillStyle = stunned ? "rgba(183,138,255,.15)" : "rgba(255,82,110,.12)";
     ctx.fillRect(borderTurret.x - 22, borderTurret.y - 22, 44, 44);
 
-    ctx.strokeStyle = "rgba(255,82,110,.55)";
+    ctx.strokeStyle = stunned ? "rgba(183,138,255,.7)" : "rgba(255,82,110,.55)";
     ctx.strokeRect(borderTurret.x - 22, borderTurret.y - 22, 44, 44);
 }
 
@@ -1727,10 +2194,10 @@ function drawEnemyBullets() {
     enemyBullets.forEach(bullet => {
         ctx.save();
 
-        ctx.shadowColor = COLORS.red;
+        ctx.shadowColor = bullet.reflected ? COLORS.green : COLORS.red;
         ctx.shadowBlur = 10;
 
-        ctx.fillStyle = "#ff9aaa";
+        ctx.fillStyle = bullet.reflected ? COLORS.green : "#ff9aaa";
 
         ctx.fillRect(
             bullet.x - bullet.size / 2,
@@ -1739,7 +2206,7 @@ function drawEnemyBullets() {
             bullet.size
         );
 
-        ctx.fillStyle = COLORS.red;
+        ctx.fillStyle = bullet.reflected ? "#eaffff" : COLORS.red;
         ctx.fillRect(bullet.x - 2, bullet.y - 2, 4, 4);
 
         ctx.restore();
@@ -2005,6 +2472,14 @@ function drawPlayer() {
         5
     );
 
+    if (parryTime > 0) {
+        ctx.strokeStyle = COLORS.green;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 28, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
     ctx.restore();
 }
 
@@ -2144,6 +2619,7 @@ function drawWorld() {
     drawWalls();
     drawDoors();
     drawLasers();
+    drawFakeFragment();
     drawCameras();
     drawTerminal();
     drawVault();
@@ -2244,6 +2720,42 @@ function gameLoop(timestamp) {
 window.addEventListener("keydown", event => {
     const key = event.key.toLowerCase();
 
+    if (event.ctrlKey && !event.metaKey && !event.altKey && key === "q") {
+        event.preventDefault();
+        if (state !== "playing") {
+            if (isControlsModalOpen()) {
+                closeControlsModal();
+            } else {
+                openControlsModal();
+            }
+        }
+        return;
+    }
+
+    if (event.ctrlKey && !event.metaKey && !event.altKey && key === "i") {
+        event.preventDefault();
+        if (state !== "playing") {
+            if (isHowToPlayModalOpen()) {
+                closeHowToPlayModal();
+            } else {
+                openHowToPlayModal();
+            }
+        }
+        return;
+    }
+
+    if (isControlsModalOpen() && key === "escape") {
+        event.preventDefault();
+        closeControlsModal();
+        return;
+    }
+
+    if (isHowToPlayModalOpen() && key === "escape") {
+        event.preventDefault();
+        closeHowToPlayModal();
+        return;
+    }
+
     if ([
         "arrowup",
         "arrowdown",
@@ -2277,6 +2789,10 @@ window.addEventListener("keydown", event => {
 
     if (key === " " && !keys[key]) {
         useEMP();
+    }
+
+    if (key === "j" && !keys[key]) {
+        parry();
     }
 
     if (key === "e" && !keys[key]) {
@@ -2335,6 +2851,7 @@ hackCells.forEach(cell => {
 // ============================================================
 
 function initialDraw() {
+    setupControlsUI();
     updateHUD();
     drawWorld();
 }
