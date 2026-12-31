@@ -51,7 +51,8 @@ let lastTime = 0;
 let elapsed = 0;
 let timeLeft = 60;
 let score = 0;
-let lives = 3;
+const MAX_LIVES = 5;
+let lives = MAX_LIVES;
 let fragmentsCollected = 0;
 let detection = 0;
 let overloaded = false;
@@ -376,7 +377,7 @@ function resetGame() {
     elapsed = 0;
     timeLeft = 60;
     score = 0;
-    lives = 3;
+    lives = MAX_LIVES;
     fragmentsCollected = 0;
     detection = 0;
     overloaded = false;
@@ -1245,7 +1246,7 @@ function updateHUD() {
     ui.timer.textContent = Math.max(0, timeLeft).toFixed(1);
     ui.timer.classList.toggle("danger", timeLeft < 15);
 
-    ui.lives.textContent = Array.from({ length: 3 }, (_, i) => i < lives ? "♥" : "♡").join(" ");
+    ui.lives.textContent = Array.from({ length: MAX_LIVES }, (_, i) => i < lives ? "♥" : "♡").join(" ");
 
     ui.fragmentCount.textContent = fragmentsCollected;
     ui.fragmentProgress.style.width = (fragmentsCollected / 9 * 100) + "%";
