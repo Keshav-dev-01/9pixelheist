@@ -97,38 +97,24 @@ const fragments = [
     { x: 475, y: 300, collected: false },
     { x: 260, y: 390, collected: false },
     { x: 110, y: 500, collected: false },
-    { x: 865, y: 505, collected: false }   // bait fragment in the trap corner
+    { x: 865, y: 505, collected: false }
 ];
 
 const walls = [
-    // Upper partitions
     { x: 285, y: 45, w: 18, h: 125 },
     { x: 475, y: 45, w: 18, h: 105 },
     { x: 700, y: 45, w: 18, h: 110 },
 
-    // Middle structures
-    { x: 150, y: 210, w: 150, h: 18 },
+    { x: 150, y: 210, w: 150, h: 18, moving: { axis: "x", distance: 42, rate: 0.75, phase: 0.4 } },
     { x: 390, y: 190, w: 18, h: 115 },
-    { x: 560, y: 205, w: 155, h: 18 },
+    { x: 560, y: 205, w: 155, h: 18, moving: { axis: "y", distance: 34, rate: 0.85, phase: 2.1 } },
     { x: 825, y: 300, w: 90, h: 18 },
 
-    // Lower structures
     { x: 330, y: 365, w: 18, h: 135 },
-    { x: 505, y: 395, w: 150, h: 18 },
+    { x: 505, y: 395, w: 150, h: 18, moving: { axis: "x", distance: 36, rate: 0.7, phase: 1.6 } },
     { x: 745, y: 395, w: 18, h: 105 },
-    { x: 170, y: 455, w: 100, h: 18 }
+    { x: 170, y: 455, w: 100, h: 18, moving: { axis: "y", distance: 28, rate: 0.9, phase: 3.2 } }
 ];
-
-// Shifting walls: [index in walls, x offset, y offset]
-const shifters = [[1, -60, 0], [2, -55, 0], [3, 80, 0], [4, 0, 75], [5, 0, 65], [7, 0, -60], [8, 0, -45], [10, 0, -60]].map(([i, ox, oy]) => {
-    const wall = walls[i];
-    return Object.assign(wall, {
-        shifting: true, homeX: wall.x, homeY: wall.y,
-        altX: wall.x + ox, altY: wall.y + oy, moved: false
-    });
-});
-let shiftTimer = 0;
-let shiftDelay = 1.5;
 
 // Trap corner: the roof is solid, the left gate slams shut when you get close.
 // The only way in after that is the gap at the top right.
@@ -152,7 +138,7 @@ lasers.push(
 const fake = { x: 435, y: 530, triggered: false };
 let alarmTime = 0;
 
-const shooter = { x: 600, y: 465, homeX: 600, homeY: 465, radius: 13, cooldown: 2, stun: 0 };
+const shooter = { x: W - 48, y: H / 2, homeX: W - 48, homeY: H / 2, radius: 13, cooldown: 2, stun: 0 };
 let bullets = [];
 let parryTime = 0;
 let parryCooldown = 0;
@@ -425,14 +411,14 @@ function resetGame() {
         camera.angle = camera.base;
     });
 
-    shiftTimer = 0;
-    shifters.forEach(wall => {
-        wall.x = wall.homeX;
-        wall.y = wall.homeY;
-        wall.moved = false;
-        wall.warn = 0;
+    walls.forEach(wall => {
+        if (wall.moving) {
+            wall.baseX = wall.baseX ?? wall.x;
+            wall.baseY = wall.baseY ?? wall.y;
+            wall.x = wall.baseX;
+            wall.y = wall.baseY;
+        }
     });
-    shiftDelay = 1.5;
     trapSprung = false;
     fake.triggered = false;
     alarmTime = 0;
@@ -596,64 +582,50 @@ function useEMP() {
 }
 
 // ============================================================
-// SHIFTING WALLS AND TRAP
+// MOVING WALLS
 // ============================================================
 
-function updateShiftingWalls(dt) {
-    // Warned walls finish their countdown even if the player stops.
-    shifters.forEach(wall => {
-        if (wall.warn > 0) {
-            wall.warn -= dt;
-            if (wall.warn <= 0) {
-                wall.moved = !wall.moved;
-                playTone(90, 0.18, "triangle", 0.05);
-                shake = Math.max(shake, 4);
-            }
+function difficultyScale() {
+    return 1 + clamp(elapsed / 60, 0, 1) * 0.65;
+}
+
+function updateMovingWalls() {
+    const playerBounds = playerRect();
+    const ramp = difficultyScale();
+
+    walls.forEach(wall => {
+        if (!wall.moving) return;
+
+        if (wall.baseX === undefined) {
+            wall.baseX = wall.x;
+            wall.baseY = wall.y;
         }
-    });
 
-    // New shifts are only planned while the player is moving.
-    if (player.moving) shiftTimer += dt;
+        const motion = wall.moving;
+        const offset =
+            Math.sin(elapsed * motion.rate * ramp + motion.phase) *
+            motion.distance;
 
-    if (shiftTimer >= shiftDelay) {
-        shiftTimer = 0;
-        shiftDelay = overloaded ? random(0.5, 1.1) : random(0.8, 1.8);
+        const nextX = motion.axis === "x" ? wall.baseX + offset : wall.baseX;
+        const nextY = motion.axis === "y" ? wall.baseY + offset : wall.baseY;
 
-        // Mostly pick walls just ahead of the player, sometimes any wall.
-        const aheadX = player.x + (Number(!!(keys["d"] || keys["arrowright"])) - Number(!!(keys["a"] || keys["arrowleft"]))) * 90;
-        const aheadY = player.y + (Number(!!(keys["s"] || keys["arrowdown"])) - Number(!!(keys["w"] || keys["arrowup"]))) * 90;
-        const gap = wall => distance(aheadX, aheadY, wall.x + wall.w / 2, wall.y + wall.h / 2);
-
-        const choices = [...shifters].sort((p, q) => gap(p) - gap(q));
-        const count = fragmentsCollected >= 5 ? 3 : 2;
-
-        for (let i = 0; i < count; i++) {
-            const index = Math.random() < 0.7 ? 0 : Math.floor(Math.random() * choices.length);
-            const [wall] = choices.splice(index, 1);
-            wall.warn = 0.35;
-        }
-        playTone(1100, 0.04, "square", 0.02);
-    }
-
-    shifters.forEach(wall => {
-        const step = 160 * dt;
-        const next = {
-            x: wall.x + clamp((wall.moved ? wall.altX : wall.homeX) - wall.x, -step, step),
-            y: wall.y + clamp((wall.moved ? wall.altY : wall.homeY) - wall.y, -step, step),
+        const candidate = {
+            x: nextX,
+            y: nextY,
             w: wall.w,
             h: wall.h
         };
 
-        // A wall waits instead of crushing the player or a drone.
-        const blocked = rectsOverlap(next, playerRect()) ||
-            drones.some(drone => circleRect(drone.x, drone.y, drone.radius * 1.5, next));
-
-        if (!blocked) {
-            wall.x = next.x;
-            wall.y = next.y;
+        if (!rectsOverlap(playerBounds, candidate)) {
+            wall.x = nextX;
+            wall.y = nextY;
         }
     });
 }
+
+// ============================================================
+// FAKE FRAGMENT, SHOOTER AND PARRY
+// ============================================================
 
 function updateTrap() {
     if (trapSprung || fragments[8].collected) return;
@@ -667,10 +639,6 @@ function updateTrap() {
         showToast("TRAP TRIGGERED // FIND ANOTHER WAY IN", 2500);
     }
 }
-
-// ============================================================
-// FAKE FRAGMENT, SHOOTER AND PARRY
-// ============================================================
 
 function updateFake(dt) {
     alarmTime = Math.max(0, alarmTime - dt);
@@ -715,6 +683,8 @@ function updateShooter(dt) {
             bullets.push({
                 x: shooter.x, y: shooter.y,
                 vx: Math.cos(angle) * 210, vy: Math.sin(angle) * 210,
+                // The border shooter fires from the edge of a wall.
+                launchWall: walls.find(w => circleRect(shooter.x, shooter.y, 4, w)),
                 reflected: false
             });
             shooter.cooldown = 2.2;
@@ -752,7 +722,7 @@ function updateShooter(dt) {
             return true;
         }
 
-        if (allObstacles().some(o => circleRect(b.x, b.y, 4, o))) return false;
+        if (allObstacles().some(o => o !== b.launchWall && circleRect(b.x, b.y, 4, o))) return false;
 
         if (toPlayer < 13) {
             damagePlayer("GUNNER SHOT");
@@ -1368,32 +1338,35 @@ function drawFloor() {
 
 function drawWalls() {
     walls.forEach(wall => {
-        ctx.fillStyle = COLORS.wall;
+        ctx.fillStyle = wall.moving ? "#28445e" : COLORS.wall;
         ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
 
-        ctx.fillStyle = COLORS.wallEdge;
+        ctx.fillStyle = wall.moving ? COLORS.cyan : COLORS.wallEdge;
         ctx.fillRect(wall.x, wall.y, wall.w, 3);
         ctx.fillRect(wall.x, wall.y, 3, wall.h);
 
         ctx.fillStyle = "rgba(0,0,0,.25)";
-        ctx.fillRect(wall.x + wall.w - 3, wall.y + 3, 3, Math.max(0, wall.h - 3));
-        ctx.fillRect(wall.x + 3, wall.y + wall.h - 3, Math.max(0, wall.w - 3), 3);
 
-        if (wall.warn > 0) {
-            // Flash just before the wall moves.
-            ctx.fillStyle = "rgba(255,228,92,.75)";
-            ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
-        }
+        ctx.fillRect(
+            wall.x + wall.w - 3,
+            wall.y + 3,
+            3,
+            Math.max(0, wall.h - 3)
+        );
 
-        if (wall.shifting) {
-            // Purple outline marks walls that can move.
-            ctx.strokeStyle = "rgba(183,138,255,.6)";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(wall.x + 0.5, wall.y + 0.5, wall.w - 1, wall.h - 1);
-        }
+        ctx.fillRect(
+            wall.x + 3,
+            wall.y + wall.h - 3,
+            Math.max(0, wall.w - 3),
+            3
+        );
 
         if (wall.w > wall.h) {
-            for (let x = wall.x + 12; x < wall.x + wall.w - 5; x += 20) {
+            for (
+                let x = wall.x + 12;
+                x < wall.x + wall.w - 5;
+                x += 20
+            ) {
                 ctx.fillStyle = "#385873";
                 ctx.fillRect(x, wall.y + 7, 5, 3);
             }
@@ -1912,7 +1885,7 @@ function update(dt) {
     }
 
     updatePlayer(dt);
-    updateShiftingWalls(dt);
+    updateMovingWalls();
     updateTrap();
     updateFake(dt);
     updateSecurity(dt);
